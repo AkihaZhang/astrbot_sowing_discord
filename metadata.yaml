@@ -1,6 +1,6 @@
 name: astrbot_sowing_discord
 desc: anka - 搬史插件, 设置史的来源并且转发到指定群(默认全部), 你需要进行设置
 help: anka - 搬史插件, 设置史的来源并且转发到指定群(默认全部), 你需要进行设置
-version: v0.916
+version: v0.917
 author: anka
-repo: https://github.com/anka-afk/astrbot_sowing_discord
+repo: https://github.com/AkihaZhang/astrbot_sowing_discord

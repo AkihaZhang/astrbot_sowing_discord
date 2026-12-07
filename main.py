@@ -18,7 +18,7 @@ import re
 from datetime import datetime, time as dtime
 
 
-@register("astrbot_sowing_discord", "anka", "anka - 搬史插件", "0.915")
+@register("astrbot_sowing_discord", "anka", "anka - 搬史插件", "0.917")
 class Sowing_Discord(Star):
     def __init__(self, context: Context, config: dict = None):
         super().__init__(context)
@@ -234,11 +234,12 @@ class Sowing_Discord(Star):
                             )
 
                             for target_id in self.banshi_target_list:
-                                await forward_manager.send_forward_msg_raw(
-                                    msg_id_to_forward, target_id
+                                mode = await forward_manager.send_forward_msg_smart(
+                                    msg_id_to_forward, target_id, msg_content
                                 )
+                                mode_text = "逐层重建聊天记录" if mode == "rebuild" else "原样转发"
                                 logger.info(
-                                    f"[SowingDiscord][ID:{self.instance_id}] 发送日志：成功转发消息 (ID: {msg_id_to_forward}) 到目标群: {target_id}。"
+                                    f"[SowingDiscord][ID:{self.instance_id}] 发送日志：成功转发消息 (ID: {msg_id_to_forward}) 到目标群: {target_id}（{mode_text}）。"
                                 )
                                 await asyncio.sleep(1)
 

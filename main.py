@@ -18,7 +18,7 @@ import re
 from datetime import datetime, time as dtime
 
 
-@register("astrbot_sowing_discord", "anka", "anka - 搬史插件", "0.918")
+@register("astrbot_sowing_discord", "anka", "anka - 搬史插件", "0.919")
 class Sowing_Discord(Star):
     def __init__(self, context: Context, config: dict = None):
         super().__init__(context)
@@ -40,6 +40,7 @@ class Sowing_Discord(Star):
         
         self.allowed_msg_types = config.get("allowed_message_types", ["text", "image", "video", "forward"])
         self.nested_forward_mode = config.get("nested_forward_mode", "upload")
+        self.skip_nested_forward = config.get("skip_nested_forward", True)
         
         self.local_cache = LocalCache(max_age_seconds=self.banshi_cache_seconds)
         self.forward_lock = asyncio.Lock()
@@ -223,6 +224,14 @@ class Sowing_Discord(Star):
                             await self.local_cache.remove_cache(msg_id_to_forward)
                             continue
 
+                        # 套了多层的聊天记录在目标群里内层打不开，直接跳过
+                        if self.skip_nested_forward and await forward_manager.has_nested_forward(msg_content):
+                            logger.info(
+                                f"[SowingDiscord][ID:{self.instance_id}] 跳过：消息 (ID: {msg_id_to_forward}) 是多层聊天记录（聊天记录里还套着聊天记录），不搬运。"
+                            )
+                            await self.local_cache.remove_cache(msg_id_to_forward)
+                            continue
+
                     except ActionFailed:
                         await self.local_cache.remove_cache(msg_id_to_forward)
                         continue
@@ -235,9 +244,16 @@ class Sowing_Discord(Star):
                             )
 
                             for target_id in self.banshi_target_list:
-                                mode = await forward_manager.send_forward_msg_smart(
-                                    msg_id_to_forward, target_id, msg_content
-                                )
+                                if self.skip_nested_forward:
+                                    # 多层的已被跳过，剩下的原样转发即可
+                                    await forward_manager.send_forward_msg_raw(
+                                        msg_id_to_forward, target_id
+                                    )
+                                    mode = "raw"
+                                else:
+                                    mode = await forward_manager.send_forward_msg_smart(
+                                        msg_id_to_forward, target_id, msg_content
+                                    )
                                 mode_text = "逐层重建聊天记录" if mode == "rebuild" else "原样转发"
                                 logger.info(
                                     f"[SowingDiscord][ID:{self.instance_id}] 发送日志：成功转发消息 (ID: {msg_id_to_forward}) 到目标群: {target_id}（{mode_text}）。"

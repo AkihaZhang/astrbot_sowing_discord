@@ -85,6 +85,36 @@ class ForwardManager:
         await self.send_forward_msg_raw(message_id, group_id)
         return "raw"
 
+    async def has_nested_forward(self, message: Any) -> bool:
+        """判断消息是不是多层聊天记录（聊天记录里还套着聊天记录）。
+
+        无法读取聊天记录内容时按多层处理（返回 True），避免把打不开的内容搬过去。
+        """
+        if not self._has_forward(message):
+            return False
+        for seg in message:
+            if not (isinstance(seg, dict) and seg.get("type") == "forward"):
+                continue
+            try:
+                messages = await self._fetch_forward_messages(seg.get("data") or {})
+            except Exception as e:
+                logger.warning(f"[SowingDiscord] 读取聊天记录内容失败, 按多层处理: {e!r}")
+                return True
+            for msg in messages:
+                if not isinstance(msg, dict):
+                    continue
+                if msg.get("type") == "node" and isinstance(msg.get("data"), dict):
+                    msg = msg["data"]
+                segs = msg.get("message")
+                if segs is None:
+                    segs = msg.get("content")
+                if isinstance(segs, list):
+                    if any(isinstance(x, dict) and x.get("type") in ("forward", "node") for x in segs):
+                        return True
+                elif isinstance(segs, str) and "[CQ:forward" in segs:
+                    return True
+        return False
+
     # ---------- 聊天记录重建 ----------
 
     @staticmethod

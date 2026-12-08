@@ -51,5 +51,12 @@
     "description": "允许转发的消息类型",
     "hint": "可选: text(文本), image(图片), video(视频), forward(聊天记录/合并转发)。如果消息包含未被允许的媒体类型，将被拒绝转发。",
     "options": ["text", "image", "video", "forward"]
+  },
+  "nested_forward_mode": {
+    "type": "string",
+    "default": "upload",
+    "description": "多层聊天记录的发送方式",
+    "hint": "upload: 内层聊天记录逐层单独上传到目标群, 外层只放指向它的卡片（默认, 最多 6 层）。nest: 嵌套节点一次发送（最多 3 层）。内层点开提示“消息加载失败”时可切换另一种试试。",
+    "options": ["upload", "nest"]
   }
 }

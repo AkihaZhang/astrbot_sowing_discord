@@ -4,8 +4,15 @@ from astrbot.api import logger
 from typing import Any, Dict, List, Optional
 
 
-# 合并转发最多嵌套层数（含最外层）。SnowLuma / NapCat 发送嵌套 node 时的上限都是 3 层。
-MAX_FORWARD_DEPTH = 3
+# 内层聊天记录的处理方式:
+#   upload: 从最内层开始逐层用 upload_forward_msg 单独上传到目标群, 外层只放指向内层 res_id 的卡片
+#           （与第一层相同的卡片格式, 群友点开时直接按 res_id 加载）。默认。
+#   nest:   构造嵌套 node（content 为 node 列表）一次发送, 由 OneBot 实现把内层附在外层里。
+NESTED_MODE_UPLOAD = "upload"
+NESTED_MODE_NEST = "nest"
+# 合并转发最多层数（含最外层）。nest 模式受 SnowLuma / NapCat 限制为 3 层;
+# upload 模式每层单独上传, 放宽到 6 层。
+MAX_FORWARD_DEPTH = {NESTED_MODE_NEST: 3, NESTED_MODE_UPLOAD: 6}
 # 超出层数或无法展开时用的占位文本
 NESTED_PLACEHOLDER = "[聊天记录]"
 
@@ -15,8 +22,10 @@ class ForwardRebuildError(Exception):
 
 
 class ForwardManager:
-    def __init__(self, event: AstrMessageEvent):
+    def __init__(self, event: AstrMessageEvent, nested_mode: str = NESTED_MODE_UPLOAD):
         self.event = event
+        self.nested_mode = nested_mode if nested_mode in MAX_FORWARD_DEPTH else NESTED_MODE_UPLOAD
+        self._target_group: Optional[int] = None
 
     async def get_forward_msg(self):
         """获取转发消息
@@ -63,6 +72,7 @@ class ForwardManager:
                 )
                 message = (detail or {}).get("message") or []
             if self._has_forward(message):
+                self._target_group = int(group_id)
                 nodes = await self.build_nodes_from_segments(message)
                 await self.event.bot.api.call_action(
                     "send_group_forward_msg", group_id=int(group_id), messages=nodes
@@ -168,20 +178,57 @@ class ForwardManager:
         # 注意: 不能带 message_id / id, 否则 OneBot 实现会把节点当成“引用已有消息”。
         return {"type": "node", "data": node_data}
 
+    async def _build_inner_forward(self, data: Dict, depth: int) -> Optional[List[Dict]]:
+        """把第 depth+1 层聊天记录做成可放进外层节点的 content。失败返回 None（由调用方用占位文本）。"""
+        if depth >= MAX_FORWARD_DEPTH[self.nested_mode]:
+            return None
+        try:
+            inner_nodes = await self._expand_forward(data, depth)
+        except Exception as e:
+            logger.warning(f"[SowingDiscord] 展开第 {depth + 1} 层聊天记录失败: {e!r}")
+            return None
+        if not inner_nodes:
+            return None
+
+        if self.nested_mode == NESTED_MODE_UPLOAD and self._target_group:
+            try:
+                res_id = await self._upload_forward(inner_nodes)
+                return [{"type": "forward", "data": {"id": res_id}}]
+            except Exception as e:
+                logger.warning(
+                    f"[SowingDiscord] 单独上传第 {depth + 1} 层聊天记录失败, 改用嵌套发送: {e!r}"
+                )
+            if depth >= MAX_FORWARD_DEPTH[NESTED_MODE_NEST]:
+                return None
+        # nest 模式: content 为 node 列表即是嵌套转发
+        return inner_nodes
+
+    async def _upload_forward(self, nodes: List[Dict]) -> str:
+        """只上传合并转发资源到目标群（不发送消息）, 返回 res_id。"""
+        resp = await self.event.bot.api.call_action(
+            "upload_forward_msg", group_id=int(self._target_group), messages=nodes
+        )
+        if isinstance(resp, str):
+            res_id = resp
+        elif isinstance(resp, dict):
+            res_id = resp.get("res_id") or resp.get("forward_id") or resp.get("id") or ""
+        else:
+            res_id = ""
+        res_id = str(res_id).strip()
+        if not res_id:
+            raise ForwardRebuildError(f"upload_forward_msg 未返回 res_id: {resp!r}")
+        return res_id
+
     async def _convert_segments(self, segments: List, depth: int) -> List[Dict]:
         """清洗单条消息的消息段; 若这条消息本身是一个聊天记录, 返回嵌套的 node 列表。"""
         meaningful = [s for s in segments if isinstance(s, dict) and s.get("type") != "reply"]
         forwards = [s for s in meaningful if s.get("type") == "forward"]
 
-        # 整条消息就是一个聊天记录 -> 嵌套 node（content 为 node 列表即是嵌套转发）
+        # 整条消息就是一个聊天记录 -> 内层聊天记录
         if len(forwards) == 1 and len(meaningful) == 1:
-            if depth + 1 < MAX_FORWARD_DEPTH:
-                try:
-                    inner = await self._expand_forward(forwards[0].get("data") or {}, depth + 1)
-                    if inner:
-                        return inner
-                except Exception as e:
-                    logger.warning(f"[SowingDiscord] 展开第 {depth + 2} 层聊天记录失败: {e!r}")
+            inner = await self._build_inner_forward(forwards[0].get("data") or {}, depth + 1)
+            if inner:
+                return inner
             return [{"type": "text", "data": {"text": NESTED_PLACEHOLDER}}]
 
         out: List[Dict] = []

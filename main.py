@@ -18,7 +18,7 @@ import re
 from datetime import datetime, time as dtime
 
 
-@register("astrbot_sowing_discord", "anka", "anka - 搬史插件", "0.917")
+@register("astrbot_sowing_discord", "anka", "anka - 搬史插件", "0.918")
 class Sowing_Discord(Star):
     def __init__(self, context: Context, config: dict = None):
         super().__init__(context)
@@ -39,6 +39,7 @@ class Sowing_Discord(Star):
         self.block_source_messages = config.get("block_source_messages", False)
         
         self.allowed_msg_types = config.get("allowed_message_types", ["text", "image", "video", "forward"])
+        self.nested_forward_mode = config.get("nested_forward_mode", "upload")
         
         self.local_cache = LocalCache(max_age_seconds=self.banshi_cache_seconds)
         self.forward_lock = asyncio.Lock()
@@ -119,7 +120,7 @@ class Sowing_Discord(Star):
 
     @filter.platform_adapter_type(PlatformAdapterType.AIOCQHTTP)
     async def handle_message(self, event: AstrMessageEvent):
-        forward_manager = ForwardManager(event)
+        forward_manager = ForwardManager(event, self.nested_forward_mode)
         evaluator = Evaluator(event)
         evaluator.add_rule(GoodEmojiRule())
 
